@@ -459,7 +459,7 @@
            (decoder (make-hpack-decoder))
            (decoded (hpack-decode-header-block decoder block))
            (header-bytes (+ 75 size))
-           (string-size (max 7 size)))
+           (string-size (max 1 size)))
       (progn (expect block :to-equalp (concatenate (quote (vector (unsigned-byte 8))) (octets 130 0 1 120) (if (< size 127) (octets size) (octets 127 (- size 127))) (ascii value))) (expect (hpack-encode-static-header-block headers :huffman nil) :to-equalp block))
       (expect (header-pairs decoded) :to-equalp (list (list (ascii ":method") (ascii "GET")) (list (ascii "x") (ascii value))))
       (expect (mapcar (function hpack-header-representation) decoded) :to-equalp (quote (:indexed :without-indexing)))
