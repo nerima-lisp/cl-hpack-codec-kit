@@ -1,113 +1,83 @@
 (in-package #:hpack-codec/test)
 
-(describe "hpack-huffman-encode"
-  ;; RFC 7541 C.4.1: the :authority value of the first request example.
-  (it "matches the RFC 7541 encoding of www.example.com"
-    (expect (hpack-huffman-encode (ascii "www.example.com"))
-            :to-equalp
-            (octets #xf1 #xe3 #xc2 #xe5 #xf2 #x3a #x6b #xa0 #xab #x90 #xf4 #xff)))
+(describe "HPACK Huffman RFC vectors"
+  (it "encodes and decodes all listed RFC 7541 C.4 strings"
+    (dolist (case (list (list "www.example.com"
+                             (octets #xf1 #xe3 #xc2 #xe5 #xf2 #x3a #x6b #xa0 #xab #x90 #xf4 #xff))
+                        (list "no-cache" (octets #xa8 #xeb #x10 #x64 #x9c #xbf))))
+      (destructuring-bind (text encoded) case
+        (expect (hpack-huffman-encode (ascii text)) :to-equalp encoded)
+        (expect (hpack-huffman-decode encoded) :to-equalp (ascii text))))))
 
-  ;; RFC 7541 C.4.2: the cache-control value of the second request example.
-  (it "matches the RFC 7541 encoding of no-cache"
-    (expect (hpack-huffman-encode (ascii "no-cache"))
-            :to-equalp
-            (octets #xa8 #xeb #x10 #x64 #x9c #xbf)))
+(describe "HPACK Huffman length limits"
+  (cl-weave:it-property "accepts the exact input and output lengths and rejects one less"
+      ((bytes (cl-weave:gen-list (cl-weave:gen-integer :min 0 :max 256)
+                                  :min-length 1 :max-length 33)))
+    (let* ((input (map '(vector (unsigned-byte 8)) (lambda (x) (mod x 256)) bytes))
+           (size (length input))
+           (encoded (hpack-huffman-encode input :maximum-length size)))
+      (expect (hpack-huffman-decode encoded :maximum-length size) :to-equalp input)
+      (signals hpack-limit-error (hpack-huffman-encode input :maximum-length (1- size)))
+      (signals hpack-limit-error (hpack-huffman-decode encoded :maximum-length (1- size))))))
 
-  (it "encodes the empty input as the empty output"
-    (expect (hpack-huffman-encode (ascii "")) :to-equalp (octets))))
+(describe "HPACK Huffman malformed inputs"
+  (it "rejects zero padding after complete zero symbols"
+    (loop for count from 1 to 4
+          for input = (make-array count :element-type '(unsigned-byte 8) :initial-element 0)
+          do (signals hpack-codec-error (hpack-huffman-decode input))))
+  (cl-weave:it-property "rejects an extra all-ones octet after an encoded sequence"
+      ((bytes (cl-weave:gen-list (cl-weave:gen-integer :min 0 :max 256)
+                                  :min-length 0 :max-length 32)))
+    (let* ((input (map '(vector (unsigned-byte 8)) (lambda (x) (mod x 256)) bytes))
+           (encoded (hpack-huffman-encode input))
+           (invalid (concatenate '(vector (unsigned-byte 8)) encoded (octets #xff))))
+      (signals hpack-codec-error (hpack-huffman-decode invalid)))))
 
-(describe "hpack-huffman limits"
-  (it "enforces a zero-length input limit"
-    (signals hpack-limit-error
-      (hpack-huffman-encode (octets 0) :maximum-length 0)))
-
-  (it "enforces a zero-length output limit"
-    (let ((encoded (hpack-huffman-encode (octets 0))))
-      (signals hpack-limit-error
-        (hpack-huffman-decode encoded :maximum-length 0)))))
-
-(describe "hpack-huffman-decode"
-  (it "recovers the RFC 7541 encoding of www.example.com"
-    (expect (hpack-huffman-decode
-             (octets #xf1 #xe3 #xc2 #xe5 #xf2 #x3a #x6b #xa0 #xab #x90 #xf4 #xff))
-            :to-equalp
-            (ascii "www.example.com")))
-
-  (it "recovers the RFC 7541 encoding of no-cache"
-    (expect (hpack-huffman-decode (octets #xa8 #xeb #x10 #x64 #x9c #xbf))
-            :to-equalp
-            (ascii "no-cache")))
-
-  ;; A run of zero bits never completes a code and never matches the all-ones
-  ;; padding rule, so it must be rejected rather than silently truncated.
-  (it "rejects padding that is not a prefix of the EOS code"
-    (signals hpack-codec-error (hpack-huffman-decode (octets #x00))))
-
-  ;; Eight all-ones bits leave a full byte of padding, which exceeds the seven
-  ;; bits RFC 7541 permits.
-  (it "rejects padding longer than seven bits"
-    (signals hpack-codec-error
-      (hpack-huffman-decode
-       (octets #xf1 #xe3 #xc2 #xe5 #xf2 #x3a #x6b #xa0 #xab #x90 #xf4 #xff #xff)))))
-
-(describe "huffman round trip"
-  ;; Regression: symbol 9 was carried as #xfffea, four bits short of its
-  ;; declared 24-bit width, so a field value containing a tab encoded into a
-  ;; stream no decoder could read back. It is the only symbol whose code is
-  ;; shorter than its neighbours', which is what let the typo survive.
-  (it "round trips a tab, whose code is a bit-width special case"
-    (let ((input (octets 9)))
-      (expect (hpack-huffman-decode (hpack-huffman-encode input))
-              :to-equalp input)))
-
-  (it "recovers every printable ASCII octet"
+(describe "HPACK Huffman round trip"
+  (cl-weave:it-property "round trips generated octet sequences including empty sequences"
+      ((shape (cl-weave:gen-integer :min 0 :max 2))
+       (bytes (cl-weave:gen-list (cl-weave:gen-integer :min 0 :max 256)
+                                 :min-length 0 :max-length 256)))
+    (let ((input (case shape
+                   (0 (map '(vector (unsigned-byte 8)) #'identity
+                           (loop for code from 32 below 127 collect code)))
+                   (1 (map '(vector (unsigned-byte 8)) #'identity
+                           (loop for code below 256 collect code)))
+                   (otherwise
+                    (map '(vector (unsigned-byte 8)) (lambda (x) (mod x 256)) bytes)))))
+      (expect (hpack-huffman-decode (hpack-huffman-encode input)) :to-equalp input)))
+  (it "round trips every individual octet and the complete octet alphabet"
+    (loop for value below 256
+          for input = (octets value)
+          do (expect (hpack-huffman-decode (hpack-huffman-encode input)) :to-equalp input))
     (let ((input (map '(vector (unsigned-byte 8)) #'identity
-                      (loop for code from 32 below 127 collect code))))
-      (expect (hpack-huffman-decode (hpack-huffman-encode input))
-              :to-equalp input)))
-
-  (it "recovers every octet value"
-    (let ((input (map '(vector (unsigned-byte 8)) #'identity
-                      (loop for code below 256 collect code))))
-      (expect (hpack-huffman-decode (hpack-huffman-encode input))
-              :to-equalp input))))
-(describe "hpack-huffman validation"
-  (it "rejects a prefix collision with its specific reason"
+                      (loop for value below 256 collect value))))
+      (expect (hpack-huffman-decode (hpack-huffman-encode input)) :to-equalp input))))
+(describe "HPACK Huffman code table validation"
+  (it "accepts both complete one-bit code tables and rejects duplicates"
+    (dolist (codes '(#(0 1) #(1 0)))
+      (let ((root (hpack-codec::%hpack-build-huffman-tree codes #(1 1))))
+        (loop for bit below 2
+              for node = (if (zerop bit)
+                             (hpack-codec::%hpack-huffman-node-zero root)
+                             (hpack-codec::%hpack-huffman-node-one root))
+              do (expect (aref codes (hpack-codec::%hpack-huffman-node-symbol node))
+                         :to-equalp bit))))
+    (loop for bit below 2
+          do (expect (handler-case
+                         (progn (hpack-codec::%hpack-build-huffman-tree
+                                 (vector bit bit) #(1 1)) :accepted)
+                       (simple-error (condition) (simple-condition-format-control condition)))
+                     :to-equal "HPACK Huffman table contains a duplicate code.")))
+  (it "rejects prefix collisions for both one-bit prefixes"
+    (loop for bit below 2
+          do (expect (handler-case
+                         (progn (hpack-codec::%hpack-build-huffman-tree
+                                 (vector bit (* bit 2)) #(1 2)) :accepted)
+                       (simple-error (condition) (simple-condition-format-control condition)))
+                     :to-equal "HPACK Huffman table contains a prefix collision.")))
+  (it "reports explicit EOS with its specific reason"
     (expect (handler-case
-                (progn
-                  (hpack-codec::%hpack-build-huffman-tree #(0 0) #(1 2))
-                  :accepted)
-              (simple-error (condition)
-                (simple-condition-format-control condition)))
-            :to-equal
-            "HPACK Huffman table contains a prefix collision."))
-
-  (it "rejects a duplicate code with its specific reason"
-    (expect (handler-case
-                (progn
-                  (hpack-codec::%hpack-build-huffman-tree #(0 0) #(1 1))
-                  :accepted)
-              (simple-error (condition)
-                (simple-condition-format-control condition)))
-            :to-equal
-            "HPACK Huffman table contains a duplicate code."))
-
-  (it "accepts a valid custom Huffman code table"
-    (let ((root (hpack-codec::%hpack-build-huffman-tree #(0 1) #(1 1))))
-      (expect (vector
-               (hpack-codec::%hpack-huffman-node-symbol
-                (hpack-codec::%hpack-huffman-node-zero root))
-               (hpack-codec::%hpack-huffman-node-symbol
-                (hpack-codec::%hpack-huffman-node-one root)))
-              :to-equalp
-              #(0 1))))
-
-  (it "rejects an explicit EOS symbol"
-    (expect (handler-case
-                (progn
-                  (hpack-huffman-decode (octets #xff #xff #xff #xfc))
-                  :decoded)
-              (hpack-codec-error (condition)
-                (hpack-codec-error-detail condition)))
-            :to-equal
-            :huffman-eos)))
+                (progn (hpack-huffman-decode (octets #xff #xff #xff #xfc)) :decoded)
+              (hpack-codec-error (condition) (hpack-codec-error-detail condition)))
+            :to-equal :huffman-eos)))
