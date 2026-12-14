@@ -1,0 +1,9 @@
+#+TITLE: cl-hpack-codec-kit
+#+DESCRIPTION: RFC 7541 HPACK header compression codec.
+#+SITE_URL: https://nerima-lisp.github.io/cl-hpack-codec-kit/
+#+REPO_URL: https://github.com/nerima-lisp/cl-hpack-codec-kit
+
+- [[file:src/index.org][Home]]
+- [[file:src/getting-started.org][Getting Started]]
+- Reference
+  - [[file:src/reference/api.org][API]]

@@ -1,0 +1,5 @@
+#+TITLE: cl-hpack-codec-kit
+
+A Common Lisp implementation of the HPACK header compression format in RFC 7541.
+
+See [[file:getting-started.org][Getting Started]] to load the library and [[file:reference/api.org][API]] for codec behavior and limits.

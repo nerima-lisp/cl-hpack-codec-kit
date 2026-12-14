@@ -2,10 +2,15 @@
   description = "RFC 7541 Huffman and prefixed-integer codecs shared by HPACK and QPACK.";
 
   inputs = {
+    orgsite = {
+      url = "github:nerima-lisp/orgsite/v0.1.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
     cl-weave = {
-      url = "github:nerima-lisp/cl-weave/v1.3.0";
+      url = "github:nerima-lisp/cl-weave/v1.7.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -15,6 +20,7 @@
       self,
       nixpkgs,
       cl-weave,
+      orgsite,
       ...
     }:
     let
@@ -60,7 +66,13 @@
           clWeave = cl-weave.packages.${system}.default;
         in
         {
-          test = pkgs.stdenvNoCC.mkDerivation {
+          docs = pkgs.runCommand "cl-hpack-codec-kit-docs" {
+            nativeBuildInputs = [ orgsite.packages.${system}.default ];
+          } ''
+            orgsite build ${./docs} "$out"
+          '';
+
+          default = pkgs.stdenvNoCC.mkDerivation {
             pname = "cl-hpack-codec-kit-tests";
             version = "1.1.2";
             src = self;
@@ -76,7 +88,7 @@
               export CL_SOURCE_REGISTRY="$PWD//:${clWeave}/share/common-lisp/source//"
               sbcl --noinform --non-interactive \
                 --eval '(require :asdf)' \
-                --eval '(asdf:test-system "cl-hpack-codec-kit")'
+                --load run-tests.lisp
               runHook postBuild
             '';
             installPhase = ''
@@ -116,7 +128,7 @@
               export CL_SOURCE_REGISTRY="$PWD//:${sourceRegistry}"
               sbcl --noinform --non-interactive \
                 --eval '(require :asdf)' \
-                --eval '(asdf:test-system "cl-hpack-codec-kit")'
+                --load run-tests.lisp
             '';
           };
         in

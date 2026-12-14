@@ -1,0 +1,11 @@
+#+TITLE: Getting Started
+
+Clone the repository and load the system with SBCL and ASDF:
+
+#+begin_src sh
+git clone https://github.com/nerima-lisp/cl-hpack-codec-kit.git
+cd cl-hpack-codec-kit
+CL_SOURCE_REGISTRY="$PWD//" sbcl --non-interactive --eval '(require :asdf)' --eval '(asdf:load-system "cl-hpack-codec-kit")'
+#+end_src
+
+Run =nix run .#test= to execute the tests. See [[file:reference/api.org][API]] for examples.
